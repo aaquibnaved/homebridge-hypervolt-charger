@@ -34,6 +34,8 @@ export interface HypervoltState {
   trueMilliAmps: number;
   /** True when a car is plugged in (SAE J1772 pilot B or C). */
   carPlugged: boolean;
+  /** Raw SAE J1772 pilot: A=unplugged, B=plugged idle, C=charging. Undefined until known. */
+  pilotStatus?: 'A' | 'B' | 'C';
 }
 
 interface Tokens {
@@ -423,9 +425,10 @@ export class HypervoltClient extends EventEmitter {
 
   private applyPilot(result: any): void {
     const status = result?.pilot_status;
-    if (typeof status === 'string') {
-      const plugged = status === 'B' || status === 'C';
-      if (plugged !== this.state.carPlugged) {
+    if (status === 'A' || status === 'B' || status === 'C') {
+      const plugged = status !== 'A';
+      if (status !== this.state.pilotStatus || plugged !== this.state.carPlugged) {
+        this.state.pilotStatus = status;
         this.state.carPlugged = plugged;
         this.emitReadyAndUpdate();
       }

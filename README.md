@@ -2,12 +2,21 @@
 
 A [Homebridge](https://homebridge.io) plugin that exposes a **Hypervolt Home 3 / Home 3 Pro** EV charger to Apple HomeKit.
 
-HomeKit has no native EV-charger accessory, so the charger is represented as:
+HomeKit has no native EV-charger accessory, so the charger is represented as up to three tiles:
 
-- **An Outlet** — `On` toggles charging on/off, and `In Use` shows when the charger is actually delivering current.
+- **An Outlet** — `On` toggles charging on/off. `On` is mapped to the charger's *release state* (whether charging is enabled), not the moment-to-moment "current flowing" flag, so it stays stable for HomeKit automations. When **no car is connected** the outlet shows Off and refuses to turn On (you can't charge nothing).
 - **A Lock** (optional) — the charger's cable lock.
+- **A Charging sensor** (optional) — an occupancy sensor that is *Detected* only while current is actually flowing.
 
-`On` is mapped to the charger's *release state* (whether charging is enabled) rather than the moment-to-moment "is current flowing" flag, so it stays stable for HomeKit automations.
+Together the outlet and the Charging sensor let you read every state in the stock Home app:
+
+| Outlet | Charging sensor | Meaning |
+|---|---|---|
+| On | Detected | Charging |
+| On | Clear | Ready — waiting for car (e.g. the car is full) |
+| Off | Clear | No car connected, or you stopped it |
+
+The Hypervolt API (like the Hypervolt app) can't distinguish "car full" from "plugged in and waiting" — both appear as *ready, waiting for car*.
 
 ## Automation example
 
@@ -55,6 +64,7 @@ Via the Homebridge UI, or in `config.json`:
 | `password` | yes | Hypervolt account password (stored in plaintext in `config.json`). |
 | `chargerId` | no | Only needed if your account has multiple chargers and you want a specific one. Leave blank to auto-discover. |
 | `exposeLock` | no | Expose the cable lock as a HomeKit Lock (default `true`). |
+| `exposeChargingSensor` | no | Expose a read-only "Charging" occupancy sensor (default `true`). |
 
 ## How it works
 

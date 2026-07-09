@@ -11,13 +11,18 @@ import {
 
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings';
 import { HypervoltClient, HypervoltCharger } from './hypervoltClient';
-import { HypervoltOutletAccessory, HypervoltLockAccessory } from './chargerAccessory';
+import {
+  HypervoltOutletAccessory,
+  HypervoltLockAccessory,
+  HypervoltChargingSensorAccessory,
+} from './chargerAccessory';
 
 export interface HypervoltPlatformConfig extends PlatformConfig {
   email?: string;
   password?: string;
   chargerId?: string;
   exposeLock?: boolean;
+  exposeChargingSensor?: boolean;
 }
 
 export class HypervoltPlatform implements DynamicPlatformPlugin {
@@ -96,6 +101,20 @@ export class HypervoltPlatform implements DynamicPlatformPlugin {
         if (staleLock) {
           this.log.info('Removing lock accessory (exposeLock disabled):', staleLock.displayName);
           this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [staleLock]);
+        }
+      }
+
+      // Charging status — a separate read-only sensor tile.
+      const sensorUuid = this.api.hap.uuid.generate(`hypervolt:${charger.id}:charging`);
+      if (this.config.exposeChargingSensor !== false) {
+        const sensorAccessory = this.getOrCreateAccessory(
+          `hypervolt:${charger.id}:charging`, `${baseName} Charging`, charger);
+        new HypervoltChargingSensorAccessory(this, sensorAccessory, chargerClient, charger);
+      } else {
+        const staleSensor = this.accessories.find((a) => a.UUID === sensorUuid);
+        if (staleSensor) {
+          this.log.info('Removing charging sensor (exposeChargingSensor disabled):', staleSensor.displayName);
+          this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [staleSensor]);
         }
       }
 
