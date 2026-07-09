@@ -3,14 +3,21 @@ import { CharacteristicValue, PlatformAccessory, Service } from 'homebridge';
 import { HypervoltPlatform } from './platform';
 import { HypervoltCharger, HypervoltClient, HypervoltState } from './hypervoltClient';
 
+function setInfo(platform: HypervoltPlatform, accessory: PlatformAccessory, charger: HypervoltCharger): void {
+  const { Service, Characteristic } = platform;
+  accessory.getService(Service.AccessoryInformation)!
+    .setCharacteristic(Characteristic.Manufacturer, 'Hypervolt')
+    .setCharacteristic(Characteristic.Model, charger.model)
+    .setCharacteristic(Characteristic.SerialNumber, charger.id);
+}
+
 /**
- * Represents one Hypervolt charger in HomeKit as:
- *  - an Outlet: On = charging enabled, OutletInUse = current is being delivered
- *  - (optionally) a LockMechanism for the cable lock
+ * The charger itself, as an Outlet:
+ *  - On          = charging enabled (release_state), stable for automations
+ *  - OutletInUse = current is actually being delivered
  */
-export class HypervoltAccessory {
+export class HypervoltOutletAccessory {
   private readonly outlet: Service;
-  private readonly lock?: Service;
 
   constructor(
     private readonly platform: HypervoltPlatform,
@@ -19,15 +26,18 @@ export class HypervoltAccessory {
     charger: HypervoltCharger,
   ) {
     const { Service, Characteristic } = this.platform;
+    setInfo(this.platform, this.accessory, charger);
 
-    this.accessory.getService(Service.AccessoryInformation)!
-      .setCharacteristic(Characteristic.Manufacturer, 'Hypervolt')
-      .setCharacteristic(Characteristic.Model, charger.model)
-      .setCharacteristic(Characteristic.SerialNumber, charger.id);
+    // Migration: earlier versions put the lock on this same accessory. The lock
+    // is now its own accessory, so strip any lock service left on the outlet.
+    const staleLock = this.accessory.getService(Service.LockMechanism);
+    if (staleLock) {
+      this.accessory.removeService(staleLock);
+    }
 
-    // --- Outlet: charging on/off ---------------------------------------
     this.outlet = this.accessory.getService(Service.Outlet)
       || this.accessory.addService(Service.Outlet, this.accessory.displayName);
+    this.outlet.setCharacteristic(Characteristic.Name, this.accessory.displayName);
 
     this.outlet.getCharacteristic(Characteristic.On)
       .onGet(this.getOn.bind(this))
@@ -36,34 +46,10 @@ export class HypervoltAccessory {
     this.outlet.getCharacteristic(Characteristic.OutletInUse)
       .onGet(this.getInUse.bind(this));
 
-    // --- Lock: cable lock (optional) -----------------------------------
-    const exposeLock = this.platform.config.exposeLock !== false;
-    if (exposeLock) {
-      this.lock = this.accessory.getService(Service.LockMechanism)
-        || this.accessory.addService(Service.LockMechanism, `${this.accessory.displayName} Lock`);
-
-      this.lock.getCharacteristic(Characteristic.LockCurrentState)
-        .onGet(this.getLockCurrent.bind(this));
-
-      this.lock.getCharacteristic(Characteristic.LockTargetState)
-        .onGet(this.getLockTarget.bind(this))
-        .onSet(this.setLockTarget.bind(this));
-    } else {
-      const existing = this.accessory.getService(Service.LockMechanism);
-      if (existing) {
-        this.accessory.removeService(existing);
-      }
-    }
-
-    // Push live state into HomeKit as it arrives over the WebSocket.
     this.client.on('update', (state: HypervoltState) => this.pushState(state));
   }
 
-  // ---- Outlet handlers --------------------------------------------------
-
   private getOn(): CharacteristicValue {
-    // "On" reflects intent (charging enabled), not instantaneous delivery,
-    // so the state is stable for HomeKit automations.
     return this.client.state.releaseState === 'default';
   }
 
@@ -76,7 +62,44 @@ export class HypervoltAccessory {
     return this.client.state.charging || this.client.state.trueMilliAmps > 0;
   }
 
-  // ---- Lock handlers ----------------------------------------------------
+  private pushState(state: HypervoltState): void {
+    const { Characteristic } = this.platform;
+    this.outlet.updateCharacteristic(Characteristic.On, state.releaseState === 'default');
+    this.outlet.updateCharacteristic(
+      Characteristic.OutletInUse,
+      state.charging || state.trueMilliAmps > 0,
+    );
+  }
+}
+
+/**
+ * The cable lock, as its own LockMechanism accessory.
+ */
+export class HypervoltLockAccessory {
+  private readonly lock: Service;
+
+  constructor(
+    private readonly platform: HypervoltPlatform,
+    private readonly accessory: PlatformAccessory,
+    private readonly client: HypervoltClient,
+    charger: HypervoltCharger,
+  ) {
+    const { Service, Characteristic } = this.platform;
+    setInfo(this.platform, this.accessory, charger);
+
+    this.lock = this.accessory.getService(Service.LockMechanism)
+      || this.accessory.addService(Service.LockMechanism, this.accessory.displayName);
+    this.lock.setCharacteristic(Characteristic.Name, this.accessory.displayName);
+
+    this.lock.getCharacteristic(Characteristic.LockCurrentState)
+      .onGet(this.getLockCurrent.bind(this));
+
+    this.lock.getCharacteristic(Characteristic.LockTargetState)
+      .onGet(this.getLockTarget.bind(this))
+      .onSet(this.setLockTarget.bind(this));
+
+    this.client.on('update', () => this.pushState());
+  }
 
   private getLockCurrent(): CharacteristicValue {
     const { Characteristic } = this.platform;
@@ -104,19 +127,9 @@ export class HypervoltAccessory {
     this.client.setLock(locked);
   }
 
-  // ---- Live updates -----------------------------------------------------
-
-  private pushState(state: HypervoltState): void {
+  private pushState(): void {
     const { Characteristic } = this.platform;
-    this.outlet.updateCharacteristic(Characteristic.On, state.releaseState === 'default');
-    this.outlet.updateCharacteristic(
-      Characteristic.OutletInUse,
-      state.charging || state.trueMilliAmps > 0,
-    );
-
-    if (this.lock) {
-      this.lock.updateCharacteristic(Characteristic.LockCurrentState, this.getLockCurrent());
-      this.lock.updateCharacteristic(Characteristic.LockTargetState, this.getLockTarget());
-    }
+    this.lock.updateCharacteristic(Characteristic.LockCurrentState, this.getLockCurrent());
+    this.lock.updateCharacteristic(Characteristic.LockTargetState, this.getLockTarget());
   }
 }

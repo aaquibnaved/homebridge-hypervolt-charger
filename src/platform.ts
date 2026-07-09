@@ -10,8 +10,8 @@ import {
 } from 'homebridge';
 
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings';
-import { HypervoltClient } from './hypervoltClient';
-import { HypervoltAccessory } from './chargerAccessory';
+import { HypervoltClient, HypervoltCharger } from './hypervoltClient';
+import { HypervoltOutletAccessory, HypervoltLockAccessory } from './chargerAccessory';
 
 export interface HypervoltPlatformConfig extends PlatformConfig {
   email?: string;
@@ -80,21 +80,24 @@ export class HypervoltPlatform implements DynamicPlatformPlugin {
       const chargerClient = i === 0 ? client : new HypervoltClient(this.config.email!, this.config.password!, this.log);
       this.clients.push(chargerClient);
 
-      const uuid = this.api.hap.uuid.generate(`hypervolt:${charger.id}`);
-      let accessory = this.accessories.find((a) => a.UUID === uuid);
+      const baseName = this.config.name || 'Hypervolt';
 
-      if (accessory) {
-        this.log.info('Wiring up existing accessory:', accessory.displayName);
-        accessory.context.charger = charger;
+      // Charger outlet — its own accessory / tile.
+      const outletAccessory = this.getOrCreateAccessory(`hypervolt:${charger.id}`, baseName, charger);
+      new HypervoltOutletAccessory(this, outletAccessory, chargerClient, charger);
+
+      // Cable lock — a separate accessory / tile so it's clearly distinct.
+      const lockUuid = this.api.hap.uuid.generate(`hypervolt:${charger.id}:lock`);
+      if (this.config.exposeLock !== false) {
+        const lockAccessory = this.getOrCreateAccessory(`hypervolt:${charger.id}:lock`, `${baseName} Lock`, charger);
+        new HypervoltLockAccessory(this, lockAccessory, chargerClient, charger);
       } else {
-        const name = this.config.name || 'Hypervolt';
-        this.log.info('Adding new accessory:', name);
-        accessory = new this.api.platformAccessory(name, uuid);
-        accessory.context.charger = charger;
-        this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
+        const staleLock = this.accessories.find((a) => a.UUID === lockUuid);
+        if (staleLock) {
+          this.log.info('Removing lock accessory (exposeLock disabled):', staleLock.displayName);
+          this.api.unregisterPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [staleLock]);
+        }
       }
-
-      new HypervoltAccessory(this, accessory, chargerClient, charger);
 
       try {
         await chargerClient.connect(charger.id);
@@ -102,5 +105,21 @@ export class HypervoltPlatform implements DynamicPlatformPlugin {
         this.log.error(`Failed to connect to charger ${charger.id}:`, String(err));
       }
     }
+  }
+
+  /** Restores a cached accessory by stable id, or creates and registers a new one. */
+  private getOrCreateAccessory(idKey: string, name: string, charger: HypervoltCharger): PlatformAccessory {
+    const uuid = this.api.hap.uuid.generate(idKey);
+    let accessory = this.accessories.find((a) => a.UUID === uuid);
+    if (accessory) {
+      this.log.info('Wiring up existing accessory:', accessory.displayName);
+    } else {
+      this.log.info('Adding new accessory:', name);
+      accessory = new this.api.platformAccessory(name, uuid);
+      this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [accessory]);
+      this.accessories.push(accessory);
+    }
+    accessory.context.charger = charger;
+    return accessory;
   }
 }
