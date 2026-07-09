@@ -1,0 +1,11 @@
+src/
+scripts/
+.context/
+.github/
+.vscode/
+.eslintrc.json
+tsconfig.json
+nodemon.json
+*.ts
+!dist/**/*.d.ts
+.gitignore

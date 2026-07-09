@@ -1,0 +1,44 @@
+{
+  "pluginAlias": "HypervoltCharger",
+  "pluginType": "platform",
+  "singular": true,
+  "headerDisplay": "Control your Hypervolt Home 3 / Home 3 Pro EV charger from HomeKit. Sign in with the same email and password you use in the Hypervolt app.",
+  "footerDisplay": "For help, see the [project README](https://github.com/aaquibnaved/homebridge-hypervolt-charger).",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "title": "Name",
+        "type": "string",
+        "required": true,
+        "default": "Hypervolt"
+      },
+      "email": {
+        "title": "Hypervolt Account Email",
+        "type": "string",
+        "format": "email",
+        "required": true
+      },
+      "password": {
+        "title": "Hypervolt Account Password",
+        "type": "string",
+        "required": true,
+        "x-schema-form": {
+          "type": "password"
+        }
+      },
+      "chargerId": {
+        "title": "Charger ID (optional)",
+        "type": "string",
+        "required": false,
+        "description": "Leave blank to auto-discover. Set this only if your account has more than one charger and you want to expose a specific one."
+      },
+      "exposeLock": {
+        "title": "Expose cable lock",
+        "type": "boolean",
+        "default": true,
+        "description": "Adds a HomeKit lock accessory for the charger's cable lock."
+      }
+    }
+  }
+}
